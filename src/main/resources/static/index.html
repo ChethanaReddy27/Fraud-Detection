@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NexaBank | Transaction Monitoring &amp; Fraud Detection System</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="container topbar-inner">
+        <div class="brand">
+            <div class="brand-badge">NB</div>
+            <div>
+                <h1>NexaBank Fraud Monitoring &amp; Transaction SOC</h1>
+                <p>Real-time rules engine, ACID fund transfers &amp; SQL analytics (MySQL + Spring Boot)</p>
+            </div>
+        </div>
+        <div class="topbar-actions">
+            <a class="btn btn-ghost" href="/swagger-ui.html" target="_blank" rel="noopener">API Docs (Swagger)</a>
+            <button id="runRulesBtn" class="btn btn-primary" type="button">Run Fraud Rules Engine</button>
+        </div>
+    </div>
+</header>
+
+<main class="container main-content">
+    <div id="bannerMsg" class="banner hidden" role="status"></div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Key metrics">
+        <article class="kpi-card">
+            <span class="kpi-label">Total Monitored Balance</span>
+            <strong id="kpiBalance" class="kpi-value">--</strong>
+            <span id="kpiAccountsSub" class="kpi-sub">--</span>
+        </article>
+        <article class="kpi-card kpi-danger">
+            <span class="kpi-label">Open Fraud Alerts</span>
+            <strong id="kpiOpenAlerts" class="kpi-value">--</strong>
+            <span id="kpiHighAlertsSub" class="kpi-sub">--</span>
+        </article>
+        <article class="kpi-card kpi-warning">
+            <span class="kpi-label">Critical Risk Accounts</span>
+            <strong id="kpiCriticalAccounts" class="kpi-value">--</strong>
+            <span class="kpi-sub">Risk score &ge; 10 pts</span>
+        </article>
+        <article class="kpi-card">
+            <span class="kpi-label">Transactions Monitored</span>
+            <strong id="kpiTxns" class="kpi-value">--</strong>
+            <span id="kpiFailureSub" class="kpi-sub">--</span>
+        </article>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="alerts" type="button">Investigator Queue</button>
+        <button class="tab-btn" data-tab="risk" type="button">Account Risk &amp; Dormancy</button>
+        <button class="tab-btn" data-tab="operations" type="button">Live Transfer &amp; Transactions</button>
+        <button class="tab-btn" data-tab="analytics" type="button">SQL Analytics (Q1–Q10)</button>
+        <button class="tab-btn" data-tab="audit" type="button">Transactions &amp; Audit</button>
+    </nav>
+
+    <!-- Tab 1: Investigator Queue -->
+    <section id="tab-alerts" class="tab-panel active">
+        <div class="panel-header">
+            <div>
+                <h2>Fraud Alerts Queue (<code>vw_open_alerts</code>)</h2>
+                <p>Prioritized by severity (HIGH = 5 pts, MEDIUM = 3 pts, LOW = 1 pt) and timestamp</p>
+            </div>
+            <div class="filters">
+                <select id="filterAlertStatus" aria-label="Filter by review status">
+                    <option value="">All Statuses</option>
+                    <option value="OPEN" selected>OPEN</option>
+                    <option value="REVIEWED">REVIEWED</option>
+                    <option value="CLOSED">CLOSED</option>
+                </select>
+                <select id="filterAlertSeverity" aria-label="Filter by severity">
+                    <option value="">All Severities</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="LOW">LOW</option>
+                </select>
+                <select id="filterAlertRule" aria-label="Filter by rule">
+                    <option value="">All Rules</option>
+                    <option value="HIGH_VALUE_TXN">HIGH_VALUE_TXN</option>
+                    <option value="RAPID_FIRE_TXNS">RAPID_FIRE_TXNS</option>
+                    <option value="IMPOSSIBLE_TRAVEL">IMPOSSIBLE_TRAVEL</option>
+                    <option value="KYC_PENDING_LARGE_TXN">KYC_PENDING_LARGE_TXN</option>
+                    <option value="MIDNIGHT_WITHDRAWAL">MIDNIGHT_WITHDRAWAL</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="rule-pills" id="ruleSummaryPills"></div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Alert #</th>
+                    <th>Rule</th>
+                    <th>Severity</th>
+                    <th>Status</th>
+                    <th>Customer (Acct)</th>
+                    <th>Type / Channel</th>
+                    <th>Amount</th>
+                    <th>City</th>
+                    <th>Txn Time</th>
+                    <th>Actions</th>
+                </tr>
+                </thead>
+                <tbody id="alertsTableBody"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- Tab 2: Account Risk & Dormancy -->
+    <section id="tab-risk" class="tab-panel">
+        <div class="panel-header">
+            <div>
+                <h2>Account Risk Classification (<code>vw_account_risk</code>)</h2>
+                <p>Aggregated alert points per account &bull; CRITICAL (&ge;10), WATCHLIST (&ge;5), NORMAL (&lt;5)</p>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Acct #</th>
+                    <th>Customer</th>
+                    <th>Branch</th>
+                    <th>Type</th>
+                    <th>KYC</th>
+                    <th>Status</th>
+                    <th>Balance</th>
+                    <th>Alerts</th>
+                    <th>Risk Score</th>
+                    <th>Classification</th>
+                    <th>Control</th>
+                </tr>
+                </thead>
+                <tbody id="accountsTableBody"></tbody>
+            </table>
+        </div>
+
+        <div class="sub-panel">
+            <h3>Dormant Accounts (&gt; 90 Days Inactive &mdash; Query Q6)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                    <tr>
+                        <th>Acct #</th>
+                        <th>Customer</th>
+                        <th>Balance</th>
+                        <th>Last Transaction</th>
+                        <th>Days Inactive</th>
+                    </tr>
+                    </thead>
+                    <tbody id="dormantTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- Tab 3: Live Operations -->
+    <section id="tab-operations" class="tab-panel">
+        <div class="ops-grid">
+            <div class="card">
+                <h2>ACID Fund Transfer (<code>sp_transfer_funds</code>)</h2>
+                <p class="muted">Pessimistic row lock (<code>FOR UPDATE</code>), active-account validation, automatic balance audit &amp; fraud evaluation.</p>
+                <div class="preset-row">
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="normal-transfer">Normal: 1 &rarr; 3 (&#8377;20,000)</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="insufficient-transfer">Insufficient: 8 &rarr; 1 (&#8377;9,99,999)</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="highvalue-transfer">High-Value: 4 &rarr; 1 (&#8377;2,50,000)</button>
+                </div>
+                <form id="transferForm" class="form-grid">
+                    <label>From Account
+                        <select id="txFromAccount" required></select>
+                    </label>
+                    <label>To Account
+                        <select id="txToAccount" required></select>
+                    </label>
+                    <label>Amount (&#8377;)
+                        <input id="txAmount" type="number" step="0.01" min="1" value="20000" required>
+                    </label>
+                    <label>Channel
+                        <select id="txChannel" required>
+                            <option value="UPI">UPI</option>
+                            <option value="NETBANKING">NETBANKING</option>
+                            <option value="BRANCH">BRANCH</option>
+                            <option value="ATM">ATM</option>
+                            <option value="POS">POS</option>
+                        </select>
+                    </label>
+                    <label class="full-span">City
+                        <input id="txCity" type="text" value="Hyderabad" required>
+                    </label>
+                    <button class="btn btn-primary full-span" type="submit">Execute Transfer</button>
+                </form>
+                <div id="transferResultBox" class="result-box hidden"></div>
+            </div>
+
+            <div class="card">
+                <h2>Record Single Transaction &amp; Test Fraud Rules</h2>
+                <p class="muted">Simulate deposits, withdrawals, midnight outflows, or impossible travel.</p>
+                <div class="preset-row">
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="midnight-txn">Midnight Withdrawal (02:15)</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="kyc-txn">Unverified KYC &#8377;1,20,000</button>
+                    <button type="button" class="btn btn-xs btn-ghost" data-preset="travel-txn">Impossible Travel (Delhi)</button>
+                </div>
+                <form id="singleTxnForm" class="form-grid">
+                    <label>Account
+                        <select id="singleAccount" required></select>
+                    </label>
+                    <label>Transaction Type
+                        <select id="singleType" required>
+                            <option value="WITHDRAWAL">WITHDRAWAL</option>
+                            <option value="DEPOSIT">DEPOSIT</option>
+                            <option value="TRANSFER_OUT">TRANSFER_OUT</option>
+                            <option value="TRANSFER_IN">TRANSFER_IN</option>
+                        </select>
+                    </label>
+                    <label>Amount (&#8377;)
+                        <input id="singleAmount" type="number" step="0.01" min="1" value="75000" required>
+                    </label>
+                    <label>Channel
+                        <select id="singleChannel" required>
+                            <option value="ATM">ATM</option>
+                            <option value="UPI">UPI</option>
+                            <option value="NETBANKING">NETBANKING</option>
+                            <option value="BRANCH">BRANCH</option>
+                            <option value="POS">POS</option>
+                        </select>
+                    </label>
+                    <label>City
+                        <input id="singleCity" type="text" value="Chennai" required>
+                    </label>
+                    <label>Timestamp (optional)
+                        <input id="singleTime" type="datetime-local">
+                    </label>
+                    <button class="btn btn-primary full-span" type="submit">Record Transaction</button>
+                </form>
+                <div id="singleTxnResultBox" class="result-box hidden"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Tab 4: SQL Analytics Q1-Q10 -->
+    <section id="tab-analytics" class="tab-panel">
+        <div class="analytics-grid">
+            <div class="card">
+                <h3>Q1. Branch Performance</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Branch</th><th>City</th><th>Active Accts</th><th>Total Balance</th></tr></thead>
+                        <tbody id="branchTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Q2. Top Customers (<code>DENSE_RANK</code>)</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Rank</th><th>Customer</th><th>City</th><th>KYC</th><th>Total Balance</th></tr></thead>
+                        <tbody id="topCustomersTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Q3. Monthly Cash Flow</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Month</th><th>Txns</th><th>Inflow</th><th>Outflow</th><th>Net Flow</th></tr></thead>
+                        <tbody id="cashflowTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Q5. Channel Failure Rates</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Channel</th><th>Total</th><th>Failed</th><th>Failure %</th></tr></thead>
+                        <tbody id="channelFailureTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="analytics-grid" style="margin-top: 1rem;">
+            <div class="card">
+                <div class="panel-header" style="margin-bottom: 0.75rem;">
+                    <h3>Q4. Account Ledger (Running Net)</h3>
+                    <select id="ledgerAccountSelect" aria-label="Select account for ledger"></select>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Txn #</th><th>Time</th><th>Type</th><th>Amount</th><th>Channel</th><th>Running Net</th></tr></thead>
+                        <tbody id="ledgerTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Q10. Peak Hours Distribution</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th>Hour</th><th>Txn Count</th><th>Total Volume</th></tr></thead>
+                        <tbody id="peakHoursTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Tab 5: Transactions & Audit -->
+    <section id="tab-audit" class="tab-panel">
+        <div class="ops-grid">
+            <div class="card">
+                <div class="panel-header" style="margin-bottom: 0.75rem;">
+                    <h3>Transactions Log</h3>
+                    <select id="txnFilterAccount" aria-label="Filter transactions by account">
+                        <option value="">All Accounts</option>
+                    </select>
+                </div>
+                <div class="table-wrap scroll-table">
+                    <table>
+                        <thead><tr><th>ID</th><th>Acct</th><th>Type</th><th>Amount</th><th>Channel</th><th>City</th><th>Status</th><th>Time</th></tr></thead>
+                        <tbody id="transactionsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Balance Audit Trail (<code>trg_balance_audit</code>)</h3>
+                <p class="muted">Automatically logs every account balance mutation during transfers &amp; transactions.</p>
+                <div class="table-wrap scroll-table">
+                    <table>
+                        <thead><tr><th>Audit #</th><th>Acct</th><th>Old Balance</th><th>New Balance</th><th>Changed At</th></tr></thead>
+                        <tbody id="auditTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>
